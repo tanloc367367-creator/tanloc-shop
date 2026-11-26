@@ -4,10 +4,10 @@ from flask import Flask, request
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 # ================= CẤU HÌNH =================
-BOT_TOKEN = os.environ.get('BOT_TOKEN', 'ĐIỀN_TOKEN_BOT_CỦA_BẠN_VÀO_ĐÂY')
-ADMIN_ID = int(os.environ.get('ADMIN_ID', 123456789))
-ADMIN_USERNAME = os.environ.get('ADMIN_USERNAME', 'ten_telegram_cua_ban')
-BANK_INFO = os.environ.get('BANK_INFO', 'Ngân hàng: MB Bank\nSTK: 0123456789\nChủ thẻ: NGUYEN VAN A')
+BOT_TOKEN = os.environ.get('ADMIN_TOKEN', '9268542841:AAHJvJtXD7oXLfTlNeUyaSanWH5yni12DhQ')
+ADMIN_ID = int(os.environ.get('ADMIN_ID', 8240363472))
+ADMIN_USERNAME = os.environ.get('ADMIN_USERNAME', 'tanloc367')
+BANK_INFO = os.environ.get('BANK_INFO', 'MOMO: MB Bank\nSTK: PMC2605614200000037\nChủ thẻ: CAFE LINH PHƯƠNG LIRO')
 
 bot = telebot.TeleBot(BOT_TOKEN)
 app = Flask(__name__)
