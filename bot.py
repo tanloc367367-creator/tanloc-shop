@@ -13,7 +13,6 @@ bot = telebot.TeleBot(BOT_TOKEN)
 app = Flask(__name__)
 last_click = {}
 
-# CẤU HÌNH SẢN PHẨM (Chỉ Key 1H hoạt động)
 PRODUCTS = {
     "1": {"name": "Key 1H (Lẻ)", "price_ctv": 500, "price_guest": 700, "hours": 1, "amount": 1, "status": "active"},
     "2": {"name": "Key 1H (SLL)", "price_ctv": 400, "price_guest": 600, "hours": 1, "amount": 1, "status": "out_of_stock"},
@@ -21,7 +20,6 @@ PRODUCTS = {
     "4": {"name": "Combo 50 Key", "price_ctv": 22000, "price_guest": 27000, "hours": 1, "amount": 50, "status": "out_of_stock"}
 }
 
-# Mã Key cố định bạn muốn trả cho khách
 FIXED_KEY = "TANLOC-T2Q5-E6WN-65Z2-Z9EU"
 
 def now(): return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -62,11 +60,11 @@ def get_menu_main(uid):
 
 @bot.message_handler(commands=['start'])
 def start(msg):
-    if db("SELECT value FROM settings WHERE key='maintenance'", 1)[0] == 'on' and not is_ad(msg): 
+    # ĐÃ SỬA LỖI: Thêm f=1 vào câu lệnh kiểm tra bảo trì
+    if db("SELECT value FROM settings WHERE key='maintenance'", f=1)[0] == 'on' and not is_ad(msg): 
         return bot.reply_to(msg, "🛠 Hệ thống đang bảo trì, vui lòng quay lại sau!")
     
     u = get_u(msg.from_user.id)
-    # Tự động tạo tài khoản Khách nếu chưa có
     if not u and not db("SELECT user_id FROM guests WHERE user_id=?", (msg.from_user.id,), 1):
         un = f"@{msg.from_user.username}" if msg.from_user.username else f"User_{msg.from_user.id}"
         pw = ''.join(random.choices(string.ascii_letters + string.digits, k=6))
@@ -164,8 +162,6 @@ def process(c):
     
     if c.data.startswith('buy_'):
         pid = c.data.split('_')[1] 
-        
-        # Chặn mua các gói đã hết hàng
         if pid != "1":
             return bot.answer_callback_query(c.id, "❌ Sản phẩm này đã HẾT KEY! Vui lòng chọn gói Key 1H.", show_alert=True)
             
@@ -175,14 +171,11 @@ def process(c):
         
         if bal < price: return bot.answer_callback_query(c.id, "❌ Số dư không đủ! Vui lòng nạp thêm.", True)
         
-        # Trừ tiền
         if u: db("UPDATE ctv SET balance=balance-?, spent=spent+? WHERE username=?", (price, price, u), c=1)
         else: db("UPDATE guests SET balance=balance-?, spent=spent+? WHERE user_id=?", (price, price, uid), c=1)
         
-        # Lưu lịch sử
         db("INSERT INTO history (ctv_username, owner, action, amount, detail, time) VALUES (?, ?, 'Mua Key', ?, ?, ?)", (u, u if u else uid, price, p['name'], now()), c=1)
         
-        # Cấp Key (Lưu DB mã ảo, hiển thị mã thật)
         key_ao = f"KEY-{random.randint(100000,999999)}" 
         expiry = (datetime.now()+timedelta(hours=p['hours'])).strftime("%Y-%m-%d %H:%M")
         db("INSERT INTO keys (key_code, owner, product, expiry_date) VALUES (?, ?, ?, ?)", (key_ao, u if u else uid, p['name'], expiry), c=1)
@@ -265,7 +258,8 @@ def admin(m):
             db("UPDATE ctv SET status=? WHERE username=?", ('locked' if cmd=='khoactv' else 'active', p[1]), c=1); bot.reply_to(m, "✅ Đã đổi trạng thái!")
             
         elif cmd == 'thongke':
-            t = db("SELECT COUNT(*), SUM(spent) FROM ctv", 1); g = db("SELECT COUNT(*), SUM(spent) FROM guests", 1)
+            # ĐÃ SỬA LỖI: Thêm f=1 vào câu lệnh thống kê
+            t = db("SELECT COUNT(*), SUM(spent) FROM ctv", f=1); g = db("SELECT COUNT(*), SUM(spent) FROM guests", f=1)
             bot.reply_to(m, f"📊 <b>THỐNG KÊ</b>\n👥 CTV: {t[0]} (Thu: {t[1] or 0:,}đ)\n👤 Khách: {g[0]} (Thu: {g[1] or 0:,}đ)", parse_mode='HTML')
             
         elif cmd == 'taogift': 
