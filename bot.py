@@ -3,7 +3,6 @@ from datetime import datetime, timedelta
 from flask import Flask, request
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-# ================= CẤU HÌNH =================
 BOT_TOKEN = os.environ.get('BOT_TOKEN', '9268542841:AAHJvJtXD7oXLfTlNeUyaSanWH5yni12DhQ')
 ADMIN_ID = int(os.environ.get('ADMIN_ID', 8240363472))
 ADMIN_USERNAME = os.environ.get('ADMIN_USERNAME', 'tanloc367')
@@ -13,14 +12,14 @@ bot = telebot.TeleBot(BOT_TOKEN)
 app = Flask(__name__)
 last_click = {}
 
+# Tên sản phẩm cố định để dễ quản lý kho
+PRODUCT_NAME = "Key 1H (Lẻ)"
 PRODUCTS = {
-    "1": {"name": "Key 1H (Lẻ)", "price_ctv": 500, "price_guest": 700, "hours": 1, "amount": 1, "status": "active"},
+    "1": {"name": PRODUCT_NAME, "price_ctv": 500, "price_guest": 700, "hours": 1, "amount": 1, "status": "active"},
     "2": {"name": "Key 1H (SLL)", "price_ctv": 400, "price_guest": 600, "hours": 1, "amount": 1, "status": "out_of_stock"},
     "3": {"name": "Combo 30 Key", "price_ctv": 13000, "price_guest": 20000, "hours": 1, "amount": 30, "status": "out_of_stock"},
     "4": {"name": "Combo 50 Key", "price_ctv": 22000, "price_guest": 27000, "hours": 1, "amount": 50, "status": "out_of_stock"}
 }
-
-FIXED_KEY = "TANLOC-T2Q5-E6WN-65Z2-Z9EU"
 
 def now(): return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 def is_ad(m): return m.from_user.id == ADMIN_ID
@@ -34,6 +33,9 @@ def db(q, p=(), f=0, c=0):
     if c: conn.commit()
     conn.close(); return r
 
+def is_maintenance():
+    return db("SELECT value FROM settings WHERE key='maintenance'", f=1)[0] == 'on'
+
 # Khởi tạo Database
 db('''CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)''')
 db('''CREATE TABLE IF NOT EXISTS guests (user_id INTEGER PRIMARY KEY, username TEXT, password TEXT, balance INTEGER DEFAULT 0, spent INTEGER DEFAULT 0, join_date TEXT)''')
@@ -41,6 +43,7 @@ db('''CREATE TABLE IF NOT EXISTS ctv (username TEXT PRIMARY KEY, password TEXT, 
 db('''CREATE TABLE IF NOT EXISTS logged (user_id INTEGER PRIMARY KEY, ctv_username TEXT)''')
 db('''CREATE TABLE IF NOT EXISTS keys (key_code TEXT PRIMARY KEY, owner TEXT, product TEXT, expiry_date TEXT, status TEXT DEFAULT 'active')''')
 db('''CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, ctv_username TEXT, owner TEXT, action TEXT, amount INTEGER, detail TEXT, time TEXT)''')
+db('''CREATE TABLE IF NOT EXISTS stock (key_code TEXT PRIMARY KEY, product TEXT)''')
 db('''CREATE TABLE IF NOT EXISTS gift (code TEXT PRIMARY KEY, amount INTEGER, max INTEGER, used TEXT DEFAULT '')''')
 for col in ["username TEXT", "password TEXT", "join_date TEXT"]:
     try: db(f"ALTER TABLE guests ADD COLUMN {col}", c=1)
@@ -60,8 +63,8 @@ def get_menu_main(uid):
 
 @bot.message_handler(commands=['start'])
 def start(msg):
-    # ĐÃ SỬA LỖI: Thêm f=1 vào câu lệnh kiểm tra bảo trì
-    if db("SELECT value FROM settings WHERE key='maintenance'", f=1)[0] == 'on' and not is_ad(msg): 
+    # Đã sửa: Chặn tất cả mọi người kể cả Admin khi bảo trì
+    if is_maintenance(): 
         return bot.reply_to(msg, "🛠 Hệ thống đang bảo trì, vui lòng quay lại sau!")
     
     u = get_u(msg.from_user.id)
@@ -74,6 +77,7 @@ def start(msg):
 
 @bot.message_handler(commands=['login'])
 def login(msg):
+    if is_maintenance(): return bot.reply_to(msg, "🛠 Hệ thống đang bảo trì!")
     p = msg.text.split()
     if len(p) < 3: return bot.reply_to(msg, "❌ /login [tk] [mk]")
     acc = db("SELECT password, status FROM ctv WHERE username=?", (p[1],), 1)
@@ -88,6 +92,7 @@ def login(msg):
 # ================= CALLBACK MENU =================
 @bot.callback_query_handler(func=lambda c: c.data.startswith('m_'))
 def menu_cb(c):
+    if is_maintenance(): return bot.answer_callback_query(c.id, "🛠 Hệ thống đang bảo trì!", show_alert=True)
     uid, u = c.from_user.id, get_u(c.from_user.id)
     if time.time() - last_click.get(uid, 0) < 1: return bot.answer_callback_query(c.id, "⏳ Từ từ thôi!")
     last_click[uid] = time.time(); bot.answer_callback_query(c.id)
@@ -157,6 +162,7 @@ def menu_cb(c):
 # ================= XỬ LÝ MUA & NẠP =================
 @bot.callback_query_handler(func=lambda c: c.data.startswith(('buy_', 'nap_', 'ext_')))
 def process(c):
+    if is_maintenance(): return bot.answer_callback_query(c.id, "🛠 Hệ thống đang bảo trì!", show_alert=True)
     uid, u = c.from_user.id, get_u(c.from_user.id)
     cid, mid = c.message.chat.id, c.message.message_id
     
@@ -171,20 +177,29 @@ def process(c):
         
         if bal < price: return bot.answer_callback_query(c.id, "❌ Số dư không đủ! Vui lòng nạp thêm.", True)
         
+        # KIỂM TRA KHO KEY: Lấy 1 key từ kho
+        stock_key = db("SELECT key_code FROM stock WHERE product=? LIMIT 1", (PRODUCT_NAME,), 1)
+        if not stock_key:
+            return bot.answer_callback_query(c.id, "❌ Kho đã HẾT KEY 1H! Vui lòng liên hệ Admin để nhập thêm.", True)
+        
+        real_key = stock_key[0]
+        
+        # Trừ tiền
         if u: db("UPDATE ctv SET balance=balance-?, spent=spent+? WHERE username=?", (price, price, u), c=1)
         else: db("UPDATE guests SET balance=balance-?, spent=spent+? WHERE user_id=?", (price, price, uid), c=1)
         
         db("INSERT INTO history (ctv_username, owner, action, amount, detail, time) VALUES (?, ?, 'Mua Key', ?, ?, ?)", (u, u if u else uid, price, p['name'], now()), c=1)
         
-        key_ao = f"KEY-{random.randint(100000,999999)}" 
+        # Xóa key khỏi kho và thêm vào danh sách key của người mua
+        db("DELETE FROM stock WHERE key_code=?", (real_key,), c=1)
         expiry = (datetime.now()+timedelta(hours=p['hours'])).strftime("%Y-%m-%d %H:%M")
-        db("INSERT INTO keys (key_code, owner, product, expiry_date) VALUES (?, ?, ?, ?)", (key_ao, u if u else uid, p['name'], expiry), c=1)
+        db("INSERT INTO keys (key_code, owner, product, expiry_date) VALUES (?, ?, ?, ?)", (real_key, u if u else uid, p['name'], expiry), c=1)
             
         txt = (f"🎉 <b>MUA THÀNH CÔNG!</b>\n"
                f"📦 Sản phẩm: {p['name']}\n"
                f"💰 Số dư còn lại: {bal-price:,}đ\n\n"
                f"🔑 <b>Key của bạn là:</b>\n"
-               f"<code>{FIXED_KEY}</code>")
+               f"<code>{real_key}</code>")
                
         bot.edit_message_text(txt, cid, mid, parse_mode='HTML', reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("📜 Xem Key Của Tôi", callback_data="m_list")))
         
@@ -199,6 +214,7 @@ def process(c):
 # ================= LỆNH KHÁCH HÀNG =================
 @bot.message_handler(commands=['hotro'])
 def hotro(m):
+    if is_maintenance(): return
     u = get_u(m.from_user.id) or m.from_user.id
     if len(m.text.split()) < 2: return bot.reply_to(m, "❌ /hotro [Nội dung]")
     bot.reply_to(m, "✅ Đã gửi Admin!")
@@ -207,6 +223,7 @@ def hotro(m):
 
 @bot.message_handler(commands=['gift'])
 def gift(m):
+    if is_maintenance(): return
     u = get_u(m.from_user.id) or m.from_user.id
     if len(m.text.split()) < 2: return
     code = m.text.split()[1].upper()
@@ -239,6 +256,31 @@ def check_tk(m):
            f"📥 Đã nạp: <b>{nap:,}đ</b>\n🏆 Top Nạp: <b>#{top}</b>")
     bot.reply_to(m, txt, parse_mode='HTML')
 
+@bot.message_handler(commands=['themkho'])
+def them_kho(m):
+    if not is_ad(m): return
+    p = m.text.split()
+    if len(p) < 2: return bot.reply_to(m, "❌ Cú pháp: /themkho [Key1, Key2, Key3...]")
+    
+    keys = p[1].split(',')
+    count = 0
+    for k in keys:
+        k = k.strip()
+        if k:
+            db("INSERT OR IGNORE INTO stock (key_code, product) VALUES (?, ?)", (k, PRODUCT_NAME), c=1)
+            count += 1
+    bot.reply_to(m, f"✅ Đã thêm {count} Key vào kho thành công!\n(Để xem kho, dùng lệnh /checkkho)")
+
+@bot.message_handler(commands=['checkkho'])
+def check_kho(m):
+    if not is_ad(m): return
+    stock = db("SELECT key_code FROM stock WHERE product=?", (PRODUCT_NAME,), 2)
+    if not stock: return bot.reply_to(m, "📭 Kho đang trống! Hãy dùng /themkho để nhập thêm.")
+    
+    txt = f"📦 <b>KHO KEY ({len(stock)} key)</b>:\n\n"
+    for s in stock: txt += f"- <code>{s[0]}</code>\n"
+    bot.reply_to(m, txt, parse_mode='HTML')
+
 @bot.message_handler(commands=['themctv', 'congtien', 'trutien', 'khoactv', 'mokhoactv', 'thongke', 'taogift', 'backup', 'thongbao', 'baotri'])
 def admin(m):
     if not is_ad(m): return
@@ -258,7 +300,6 @@ def admin(m):
             db("UPDATE ctv SET status=? WHERE username=?", ('locked' if cmd=='khoactv' else 'active', p[1]), c=1); bot.reply_to(m, "✅ Đã đổi trạng thái!")
             
         elif cmd == 'thongke':
-            # ĐÃ SỬA LỖI: Thêm f=1 vào câu lệnh thống kê
             t = db("SELECT COUNT(*), SUM(spent) FROM ctv", f=1); g = db("SELECT COUNT(*), SUM(spent) FROM guests", f=1)
             bot.reply_to(m, f"📊 <b>THỐNG KÊ</b>\n👥 CTV: {t[0]} (Thu: {t[1] or 0:,}đ)\n👤 Khách: {g[0]} (Thu: {g[1] or 0:,}đ)", parse_mode='HTML')
             
