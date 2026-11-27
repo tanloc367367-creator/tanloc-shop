@@ -323,7 +323,7 @@ def admin_congtien_step2(m):
         for c in ctvs: m_menu.add(InlineKeyboardButton(f"👑 {c[0]}", callback_data=f"doict_{c[0]}_{amount}"))
         
     m_menu.add(InlineKeyboardButton("❌ Hủy", callback_data="ignore"))
-        bot.reply_to(m, f"💰 Bạn đang cộng: <b>{amount:,}đ</b>\n👉 <b>BƯỚC 2:</b> Bấm chọn tài khoản để cộng tiền:", parse_mode='HTML', reply_markup=m_menu)
+    bot.reply_to(m, f"💰 Bạn đang cộng: <b>{amount:,}đ</b>\n👉 <b>BƯỚC 2:</b> Bấm chọn tài khoản để cộng tiền:", parse_mode='HTML', reply_markup=m_menu)
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith('doict_'))
 def admin_xu_ly_congtien(c):
